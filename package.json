@@ -58,27 +58,33 @@
           "enum": [
             "5h",
             "7d",
-            "both"
+            "both",
+            "spend",
+            "all"
           ],
           "enumDescriptions": [
             "Show 5-hour window utilization and reset countdown (default)",
             "Show 7-day window utilization and reset countdown",
-            "Show both windows; countdown follows the 5-hour reset"
+            "Show both quota windows (5h + 7d) only; countdown follows the 5-hour reset",
+            "Show pay-as-you-go spend ($ used / limit). Useful on Enterprise plans without weekly quotas",
+            "Show everything: 5h + 7d windows and pay-as-you-go spend"
           ],
           "default": "5h",
-          "description": "Which quota windows to display in the status bar text."
+          "description": "Which quota windows to display in the status bar text. When no 5-hour window is returned (e.g. Enterprise), spend is shown automatically if pay-as-you-go is enabled."
         },
         "claude-usage-monitor.statusBarColorFrom": {
           "type": "string",
           "enum": [
             "5h",
             "7d",
-            "max"
+            "max",
+            "spend"
           ],
           "enumDescriptions": [
             "Color the status bar by the 5-hour window only",
             "Color the status bar by the 7-day window only",
-            "Color the status bar by whichever window's utilization is higher (default)"
+            "Color the status bar by whichever quota window (5h or 7d) is higher; does not include spend (default)",
+            "Color the status bar by pay-as-you-go spend utilization"
           ],
           "default": "max",
           "description": "Which window's utilization drives the status bar background color."
@@ -136,8 +142,5 @@
     "npm-run-all": "^4.1.5",
     "typescript": "^5.9.3",
     "webfont": "^11.2.26"
-  },
-  "dependencies": {
-    "chokidar": "^4.0.3"
   }
 }

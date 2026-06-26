@@ -1,8 +1,8 @@
 import * as vscode from 'vscode';
-import { QuotaBucket, UsageData } from './types';
+import { ExtraUsage, QuotaBucket, UsageData } from './types';
 
-type StatusBarMode = '5h' | '7d' | 'both';
-type ColorSource   = '5h' | '7d' | 'max';
+type StatusBarMode = '5h' | '7d' | 'both' | 'spend' | 'all';
+type ColorSource   = '5h' | '7d' | 'max' | 'spend';
 
 interface StatusBarConfig {
 	mode:             StatusBarMode;
@@ -51,18 +51,50 @@ function pickColorPct(
 	colorSource: ColorSource,
 	fh: QuotaBucket,
 	sd: QuotaBucket | null,
+	eu: ExtraUsage | null,
 ): number {
 	switch (colorSource) {
-		case '5h':  return fh.utilization;
-		case '7d':  return sd ? sd.utilization : fh.utilization;
-		case 'max': return sd ? Math.max(fh.utilization, sd.utilization) : fh.utilization;
+		case '5h':    return fh.utilization;
+		case '7d':    return sd ? sd.utilization : fh.utilization;
+		case 'spend': return eu?.utilization ?? fh.utilization;
+		case 'max':   return sd ? Math.max(fh.utilization, sd.utilization) : fh.utilization;
 	}
+}
+
+function formatMoney(cents: number): string {
+	return `$${(cents / 100).toFixed(2)}`;
+}
+
+/** Compact spend segment for combined status bar text, or null if no spend data. */
+function spendSegment(eu: ExtraUsage): string | null {
+	if (eu.usedCredits === null && eu.monthlyLimit === null) { return null; }
+	const spent = eu.usedCredits !== null ? formatMoney(eu.usedCredits) : '—';
+	const pct   = eu.utilization !== null ? ` ${eu.utilization.toFixed(0)}%` : '';
+	if (eu.monthlyLimit !== null) {
+		return `${spent} / ${formatMoney(eu.monthlyLimit)}${pct}`;
+	}
+	return `${spent}${pct}`;
+}
+
+/**
+ * Status bar text for pay-as-you-go spend only. Used on plans (e.g. Enterprise)
+ * where the 5h/7d quota windows aren't returned but a spend limit is.
+ */
+function renderSpendText(eu: ExtraUsage, withWarning: boolean): string {
+	const suffix = withWarning ? ' $(warning)' : '';
+	const spent  = eu.usedCredits !== null ? formatMoney(eu.usedCredits) : '—';
+	const pct    = eu.utilization !== null ? ` · ${eu.utilization.toFixed(0)}%` : '';
+	if (eu.monthlyLimit !== null) {
+		return `$(claude-icon) ${spent} / ${formatMoney(eu.monthlyLimit)}${pct}${suffix}`;
+	}
+	return `$(claude-icon) ${spent} spent${suffix}`;
 }
 
 function renderText(
 	mode: StatusBarMode,
 	fh: QuotaBucket,
 	sd: QuotaBucket | null,
+	eu: ExtraUsage | null,
 	withWarning: boolean,
 ): string {
 	const suffix = withWarning ? ' $(warning)' : '';
@@ -75,9 +107,24 @@ function renderText(
 		return `$(claude-icon) 7d ${sdPct}% · ${sdTime}${suffix}`;
 	}
 
-	if (mode === 'both' && sd) {
-		const sdPct = sd.utilization.toFixed(0);
-		return `$(claude-icon) 5h ${fhPct}% (${fhTime}) · 7d ${sdPct}%${suffix}`;
+	// 'both' (windows only) and 'all' (windows + spend) share the windows layout.
+	if ((mode === 'both' || mode === 'all') && sd) {
+		const parts = [`5h ${fhPct}% (${fhTime})`, `7d ${sd.utilization.toFixed(0)}%`];
+		if (mode === 'all' && eu) {
+			const seg = spendSegment(eu);
+			if (seg) { parts.push(seg); }
+		}
+		return `$(claude-icon) ${parts.join(' · ')}${suffix}`;
+	}
+
+	// 'all' with no 7-day window: 5h + spend.
+	if (mode === 'all') {
+		const parts = [`${fhPct}% · ${fhTime}`];
+		if (eu) {
+			const seg = spendSegment(eu);
+			if (seg) { parts.push(seg); }
+		}
+		return `$(claude-icon) ${parts.join(' · ')}${suffix}`;
 	}
 
 	// '5h' mode, or '7d'/'both' fallback when sevenDay is missing
@@ -113,25 +160,53 @@ export class StatusBarManager {
 		this.lastData  = data;
 		this.lastError = error;
 
+		const { mode, colorSource, warningThreshold, errorThreshold } = readConfig();
 		const fh = data.fiveHour;
+		const sd = data.sevenDay;
+		const eu = data.extraUsage;
+
+		const warnBg = new vscode.ThemeColor('statusBarItem.warningBackground');
+
+		// Show spend when explicitly selected, or when there is no 5-hour window
+		// (e.g. Enterprise plans expose a spend limit instead of quota windows).
+		// Gate on the presence of spend data, NOT extra_usage.is_enabled — the API
+		// reports a real spend/limit even when the usage-credits toggle is off
+		// (e.g. disabled_reason "org_level_disabled_until" on Enterprise).
+		const hasSpendData = !!eu && (eu.usedCredits !== null || eu.monthlyLimit !== null);
+		const showSpend = hasSpendData && (mode === 'spend' || !fh);
+
+		if (showSpend && eu) {
+			this.item.text = renderSpendText(eu, !!error);
+			this.item.backgroundColor = error
+				? warnBg
+				: utilizationColor(eu.utilization ?? 0, warningThreshold, errorThreshold);
+			this.item.tooltip = this.buildTooltip(data, error, warningThreshold, errorThreshold);
+			return;
+		}
+
 		if (!fh) {
 			this.item.text = '$(claude-icon) No data';
-			this.item.tooltip = 'No 5-hour quota data returned from API';
+			this.item.tooltip = 'No quota or spend data returned from API';
 			this.item.backgroundColor = undefined;
 			return;
 		}
 
-		const { mode, colorSource, warningThreshold, errorThreshold } = readConfig();
-		const sd = data.sevenDay;
-		const eu = data.extraUsage;
+		this.item.text = renderText(mode, fh, sd, eu, !!error);
 
-		this.item.text = renderText(mode, fh, sd, !!error);
-
-		const colorPct = pickColorPct(colorSource, fh, sd);
+		const colorPct = pickColorPct(colorSource, fh, sd, eu);
 		this.item.backgroundColor = error
-			? new vscode.ThemeColor('statusBarItem.warningBackground')
+			? warnBg
 			: utilizationColor(colorPct, warningThreshold, errorThreshold);
 
+		this.item.tooltip = this.buildTooltip(data, error, warningThreshold, errorThreshold);
+	}
+
+	private buildTooltip(
+		data: UsageData,
+		error: string | null,
+		warningThreshold: number,
+		errorThreshold: number,
+	): vscode.MarkdownString {
 		const bar = (p: number) => {
 			const filled = Math.round(Math.min(p, 100) / 10);
 			const color  = p >= errorThreshold ? '🔴' : p >= warningThreshold ? '🟡' : '🟢';
@@ -141,16 +216,21 @@ export class StatusBarManager {
 		const lines: string[] = [
 			`$(claude-icon) **Claude Usage**`,
 			`---`,
-			`**5-Hour Window**`,
-			`\`${bar(fh.utilization)}\``,
-			`↻ Resets in **${formatTimeRemaining(fh.resetsAt)}**`,
 		];
 
-		if (sd) {
+		if (data.fiveHour) {
+			lines.push(
+				`**5-Hour Window**`,
+				`\`${bar(data.fiveHour.utilization)}\``,
+				`↻ Resets in **${formatTimeRemaining(data.fiveHour.resetsAt)}**`,
+			);
+		}
+
+		if (data.sevenDay) {
 			lines.push(
 				`\n**7-Day Window**`,
-				`\`${bar(sd.utilization)}\``,
-				`↻ Resets in **${formatTimeRemaining(sd.resetsAt)}**`,
+				`\`${bar(data.sevenDay.utilization)}\``,
+				`↻ Resets in **${formatTimeRemaining(data.sevenDay.resetsAt)}**`,
 			);
 		}
 
@@ -161,10 +241,12 @@ export class StatusBarManager {
 			lines.push(`**7-Day Opus** \`${bar(data.sevenDayOpus.utilization)}\``);
 		}
 
-		if (eu?.isEnabled && eu.usedCredits !== null) {
-			const spent = (eu.usedCredits / 100).toFixed(2);
+		const eu = data.extraUsage;
+		if (eu && (eu.usedCredits !== null || eu.monthlyLimit !== null)) {
+			const spent = eu.usedCredits !== null ? `$${(eu.usedCredits / 100).toFixed(2)}` : '—';
 			const cap   = eu.monthlyLimit !== null ? ` / $${(eu.monthlyLimit / 100).toFixed(2)}` : '';
-			lines.push(`\n**Extra Usage**  💳 $${spent}${cap} ${eu.currency ?? ''}`);
+			const pct   = eu.utilization !== null ? `  ${bar(eu.utilization)}` : '';
+			lines.push(`\n**Extra Usage (Pay-as-you-go)**  💳 ${spent}${cap} ${eu.currency ?? ''}${pct}`);
 		}
 
 		if (error) {
@@ -175,7 +257,7 @@ export class StatusBarManager {
 
 		const md = new vscode.MarkdownString(lines.join('\n\n'));
 		md.supportThemeIcons = true;
-		this.item.tooltip = md;
+		return md;
 	}
 
 	public showInitializing() {

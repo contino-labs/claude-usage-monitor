@@ -127,7 +127,7 @@ ${hint ? `<p style="font-size:12px;color:var(--vscode-descriptionForeground);lin
   const { warnT, errT, statusBar, colorFrom, clockFmt } = readPanelConfig();
 
   const eu = data.extraUsage;
-  const extraSection = eu?.isEnabled
+  const extraSection = (eu && (eu.usedCredits !== null || eu.monthlyLimit !== null))
     ? `
 		<div class="section">
 			<div class="section-title">Extra Usage (Pay-as-you-go)</div>
@@ -160,19 +160,22 @@ ${hint ? `<p style="font-size:12px;color:var(--vscode-descriptionForeground);lin
 	<div class="settings-group">
 		<div class="settings-group-title">Status Bar</div>
 		<div class="setting-row">
-			<span class="setting-label">Display <span class="info-icon" title="Which quota window to show in the status bar text. '5h' shows the 5-hour countdown and reset time, '7d' shows the 7-day window, 'both' shows both.">ⓘ</span></span>
+			<span class="setting-label">Display <span class="info-icon" title="What to show in the status bar text. '5h'/'7d' show a single window, 'Windows only' shows both quota windows, 'Spend' shows pay-as-you-go $ used/limit, 'All' shows windows + spend.">ⓘ</span></span>
 			<select class="setting-control" onchange="updateSetting('claude-usage-monitor.statusBar', this.value)">
 				<option value="5h"${sel(statusBar, '5h')}>5-Hour window</option>
 				<option value="7d"${sel(statusBar, '7d')}>7-Day window</option>
-				<option value="both"${sel(statusBar, 'both')}>Both windows</option>
+				<option value="both"${sel(statusBar, 'both')}>Windows only (5h + 7d)</option>
+					<option value="spend"${sel(statusBar, 'spend')}>Spend (pay-as-you-go)</option>
+					<option value="all"${sel(statusBar, 'all')}>All (windows + spend)</option>
 			</select>
 		</div>
 		<div class="setting-row">
-			<span class="setting-label">Color from <span class="info-icon" title="Which window's usage percentage drives the status bar color. 'Highest of both' turns orange/red when either window hits a threshold — not just one.">ⓘ</span></span>
+			<span class="setting-label">Color from <span class="info-icon" title="Which utilization drives the status bar color. 'Highest of both' turns orange/red when either window hits a threshold; 'Spend' colors by pay-as-you-go utilization.">ⓘ</span></span>
 			<select class="setting-control" onchange="updateSetting('claude-usage-monitor.statusBarColorFrom', this.value)">
 				<option value="5h"${sel(colorFrom, '5h')}>5-Hour window</option>
 				<option value="7d"${sel(colorFrom, '7d')}>7-Day window</option>
-				<option value="max"${sel(colorFrom, 'max')}>Highest of both</option>
+				<option value="max"${sel(colorFrom, 'max')}>Highest window (5h or 7d)</option>
+					<option value="spend"${sel(colorFrom, 'spend')}>Spend (pay-as-you-go)</option>
 			</select>
 		</div>
 	</div>
