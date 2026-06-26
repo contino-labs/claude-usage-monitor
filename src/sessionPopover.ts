@@ -1,5 +1,28 @@
 import * as vscode from "vscode";
+import * as crypto from "crypto";
 import { UsageData, QuotaBucket } from "./types";
+
+const HTML_ESCAPES: Record<string, string> = {
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+};
+
+/** Escape untrusted strings before interpolating into webview HTML. */
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
+}
+
+function getNonce(): string {
+  return crypto.randomBytes(16).toString("base64");
+}
+
+/** Settings the webview is allowed to write, with the value type it must be. */
+const WRITABLE_SETTINGS: Record<string, "string" | "number"> = {
+  "claude-usage-monitor.statusBar": "string",
+  "claude-usage-monitor.statusBarColorFrom": "string",
+  "claude-usage-monitor.warningThreshold": "number",
+  "claude-usage-monitor.errorThreshold": "number",
+  "claude-usage-monitor.clockFormat": "string",
+};
 
 function timeAgo(date: Date): string {
   const sec = Math.floor((Date.now() - date.getTime()) / 1000);
@@ -59,11 +82,12 @@ function formatError(raw: string): { message: string; hint: string | null } {
       const inner = parsed?.error;
       if (inner?.message) {
         const prefix = raw.match(/^HTTP \d+/)?.[0];
-        return { message: prefix ? `${prefix} — ${inner.message}` : inner.message, hint: null };
+        const safeInner = escapeHtml(String(inner.message));
+        return { message: prefix ? `${prefix} — ${safeInner}` : safeInner, hint: null };
       }
     } catch { /* fall through */ }
   }
-  return { message: raw, hint: null };
+  return { message: escapeHtml(raw), hint: null };
 }
 
 function barColor(pct: number, warnT: number, errT: number): string {
@@ -111,6 +135,9 @@ function readPanelConfig() {
 }
 
 function buildHtml(data: UsageData | null, error: string | null = null): string {
+  const nonce = getNonce();
+  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">`;
+
   if (!data) {
     let body: string;
     if (error) {
@@ -121,7 +148,7 @@ ${hint ? `<p style="font-size:12px;color:var(--vscode-descriptionForeground);lin
     } else {
       body = `<h3>No data yet</h3><p>Fetching usage from Anthropic API…</p>`;
     }
-    return `<!DOCTYPE html><html><body style="font-family:var(--vscode-font-family);padding:40px;color:var(--vscode-descriptionForeground);background:var(--vscode-editor-background)">${body}</body></html>`;
+    return `<!DOCTYPE html><html><head><meta charset="UTF-8">${csp}</head><body style="font-family:var(--vscode-font-family);padding:40px;color:var(--vscode-descriptionForeground);background:var(--vscode-editor-background)">${body}</body></html>`;
   }
 
   const { warnT, errT, statusBar, colorFrom, clockFmt } = readPanelConfig();
@@ -132,7 +159,7 @@ ${hint ? `<p style="font-size:12px;color:var(--vscode-descriptionForeground);lin
 		<div class="section">
 			<div class="section-title">Extra Usage (Pay-as-you-go)</div>
 			${eu.usedCredits !== null
-        ? `<div class="row"><span class="label">Spent this month</span><span class="value">$${(eu.usedCredits / 100).toFixed(2)} ${eu.currency ?? ""}</span></div>`
+        ? `<div class="row"><span class="label">Spent this month</span><span class="value">$${(eu.usedCredits / 100).toFixed(2)} ${escapeHtml(eu.currency ?? "")}</span></div>`
         : ""}
 			${eu.monthlyLimit !== null
         ? `<div class="row"><span class="label">Monthly limit</span><span class="value">$${(eu.monthlyLimit! / 100).toFixed(2)}</span></div>`
@@ -161,21 +188,21 @@ ${hint ? `<p style="font-size:12px;color:var(--vscode-descriptionForeground);lin
 		<div class="settings-group-title">Status Bar</div>
 		<div class="setting-row">
 			<span class="setting-label">Display <span class="info-icon" title="What to show in the status bar text. '5h'/'7d' show a single window, 'Windows only' shows both quota windows, 'Spend' shows pay-as-you-go $ used/limit, 'All' shows windows + spend.">ⓘ</span></span>
-			<select class="setting-control" onchange="updateSetting('claude-usage-monitor.statusBar', this.value)">
+			<select class="setting-control" data-setting="claude-usage-monitor.statusBar">
 				<option value="5h"${sel(statusBar, '5h')}>5-Hour window</option>
 				<option value="7d"${sel(statusBar, '7d')}>7-Day window</option>
 				<option value="both"${sel(statusBar, 'both')}>Windows only (5h + 7d)</option>
-					<option value="spend"${sel(statusBar, 'spend')}>Spend (pay-as-you-go)</option>
-					<option value="all"${sel(statusBar, 'all')}>All (windows + spend)</option>
+				<option value="spend"${sel(statusBar, 'spend')}>Spend (pay-as-you-go)</option>
+				<option value="all"${sel(statusBar, 'all')}>All (windows + spend)</option>
 			</select>
 		</div>
 		<div class="setting-row">
 			<span class="setting-label">Color from <span class="info-icon" title="Which utilization drives the status bar color. 'Highest of both' turns orange/red when either window hits a threshold; 'Spend' colors by pay-as-you-go utilization.">ⓘ</span></span>
-			<select class="setting-control" onchange="updateSetting('claude-usage-monitor.statusBarColorFrom', this.value)">
+			<select class="setting-control" data-setting="claude-usage-monitor.statusBarColorFrom">
 				<option value="5h"${sel(colorFrom, '5h')}>5-Hour window</option>
 				<option value="7d"${sel(colorFrom, '7d')}>7-Day window</option>
 				<option value="max"${sel(colorFrom, 'max')}>Highest window (5h or 7d)</option>
-					<option value="spend"${sel(colorFrom, 'spend')}>Spend (pay-as-you-go)</option>
+				<option value="spend"${sel(colorFrom, 'spend')}>Spend (pay-as-you-go)</option>
 			</select>
 		</div>
 	</div>
@@ -186,7 +213,7 @@ ${hint ? `<p style="font-size:12px;color:var(--vscode-descriptionForeground);lin
 			<span class="setting-label"><span class="color-dot" style="background:#ffd93d"></span>Warning <span class="info-icon" title="When usage reaches this percentage, the status bar turns orange.">ⓘ</span></span>
 			<div class="threshold-wrap">
 				<input type="number" class="setting-input" min="1" max="99" value="${warnT}"
-					onchange="updateSetting('claude-usage-monitor.warningThreshold', Number(this.value))">
+					data-setting="claude-usage-monitor.warningThreshold" data-setting-type="number">
 				<span class="threshold-pct">%</span>
 			</div>
 		</div>
@@ -194,7 +221,7 @@ ${hint ? `<p style="font-size:12px;color:var(--vscode-descriptionForeground);lin
 			<span class="setting-label"><span class="color-dot" style="background:#ff6b6b"></span>Error <span class="info-icon" title="When usage reaches this percentage, the status bar turns red.">ⓘ</span></span>
 			<div class="threshold-wrap">
 				<input type="number" class="setting-input" min="1" max="100" value="${errT}"
-					onchange="updateSetting('claude-usage-monitor.errorThreshold', Number(this.value))">
+					data-setting="claude-usage-monitor.errorThreshold" data-setting-type="number">
 				<span class="threshold-pct">%</span>
 			</div>
 		</div>
@@ -204,7 +231,7 @@ ${hint ? `<p style="font-size:12px;color:var(--vscode-descriptionForeground);lin
 		<div class="settings-group-title">Panel</div>
 		<div class="setting-row">
 			<span class="setting-label">Clock format <span class="info-icon" title="How reset times are displayed in this panel. 'Auto' follows your system locale.">ⓘ</span></span>
-			<select class="setting-control" onchange="updateSetting('claude-usage-monitor.clockFormat', this.value)">
+			<select class="setting-control" data-setting="claude-usage-monitor.clockFormat">
 				<option value="auto"${sel(clockFmt, 'auto')}>Auto (system default)</option>
 				<option value="12h"${sel(clockFmt, '12h')}>12-hour (7:44 PM)</option>
 				<option value="24h"${sel(clockFmt, '24h')}>24-hour (19:44)</option>
@@ -217,6 +244,7 @@ ${hint ? `<p style="font-size:12px;color:var(--vscode-descriptionForeground);lin
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+${csp}
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 * { margin:0; padding:0; box-sizing:border-box; }
@@ -336,14 +364,8 @@ hr { border: none; border-top: 1px solid var(--vscode-panel-border); margin: 16p
 <h1>Claude Usage</h1>
 <div class="subtitle" style="display:flex;align-items:center;gap:8px">
 	<span>Updated ${timeAgo(data.fetchedAt)} · <span style="opacity:0.6">api.anthropic.com/api/oauth/usage</span></span>
-	<button class="refresh-btn" onclick="vscode.postMessage({command:'refresh'})" title="Refresh now">↻ Refresh</button>
+	<button class="refresh-btn" id="cum-refresh" title="Refresh now">↻ Refresh</button>
 </div>
-<script>
-	const vscode = acquireVsCodeApi();
-	function updateSetting(key, value) {
-		vscode.postMessage({ command: 'updateSetting', key, value });
-	}
-</script>
 ${error ? (() => { const { message, hint } = formatError(error); return `<div style="margin-bottom:16px;padding:8px 12px;background:#ffd93d20;border-left:3px solid #ffd93d;border-radius:4px;font-size:12px"><strong>⚠️ Last poll failed</strong> — showing cached data<br><span style="opacity:0.8">${message}</span>${hint ? `<br><span style="opacity:0.7;font-size:11px">${hint}</span>` : ''}</div>`; })() : ''}
 <div class="section">
 	<div class="section-title">Quota Windows</div>
@@ -352,6 +374,22 @@ ${error ? (() => { const { message, hint } = formatError(error); return `<div st
 
 ${extraSection}
 ${settingsSection}
+<script nonce="${nonce}">
+	const vscode = acquireVsCodeApi();
+	document.querySelectorAll('[data-setting]').forEach((el) => {
+		el.addEventListener('change', () => {
+			const key = el.getAttribute('data-setting');
+			const value = el.getAttribute('data-setting-type') === 'number'
+				? Number(el.value)
+				: el.value;
+			vscode.postMessage({ command: 'updateSetting', key, value });
+		});
+	});
+	const refreshBtn = document.getElementById('cum-refresh');
+	if (refreshBtn) {
+		refreshBtn.addEventListener('click', () => vscode.postMessage({ command: 'refresh' }));
+	}
+</script>
 </body>
 </html>`;
 }
@@ -392,6 +430,15 @@ export class UsagePanel {
       if (msg.command === 'refresh') {
         vscode.commands.executeCommand('claude-usage-monitor.refresh');
       } else if (msg.command === 'updateSetting') {
+        const expectedType = WRITABLE_SETTINGS[msg.key];
+        // Only allow the panel to write known settings with the correct value type.
+        if (!expectedType || typeof msg.value !== expectedType) {
+          return;
+        }
+        // Threshold settings drive coloring; keep them in the schema's 1–100 range.
+        if (expectedType === "number" && !(Number.isFinite(msg.value) && msg.value >= 1 && msg.value <= 100)) {
+          return;
+        }
         await vscode.workspace.getConfiguration().update(
           msg.key, msg.value, vscode.ConfigurationTarget.Global
         );

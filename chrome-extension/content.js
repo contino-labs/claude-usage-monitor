@@ -1,6 +1,12 @@
 // Claude Usage Monitor - Content Script
 // Injects usage widget into the claude.ai sidebar
 
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
+
 const WIDGET_ID = 'claude-usage-monitor-widget';
 const TARGET_SELECTOR = '.relative.flex.w-full.items-center.p-2.pointer-events-auto.pt-2';
 const COLLAPSED_KEY = 'cum_collapsed';
@@ -147,9 +153,9 @@ function renderDropdownContent(dd) {
 
 function renderItems(options) {
   return options.map(o => `
-    <button class="cum-dd-item${o.key === activeFilter ? ' cum-dd-item-active' : ''}" data-key="${o.key}">
+    <button class="cum-dd-item${o.key === activeFilter ? ' cum-dd-item-active' : ''}" data-key="${escapeHtml(o.key)}">
       ${o.key === activeFilter ? '<span class="cum-dd-check">✓</span>' : '<span class="cum-dd-check"></span>'}
-      <span class="cum-dd-label">${o.label}</span>
+      <span class="cum-dd-label">${escapeHtml(o.label)}</span>
     </button>
   `).join('');
 }
@@ -395,7 +401,7 @@ function creditsRow(extra) {
   const limit = (extra.monthlyLimit / 100).toFixed(2);
   const pct = Math.round(extra.utilization ?? 0);
   const color = utilizationColor(pct);
-  const currency = extra.currency ?? 'USD';
+  const currency = escapeHtml(extra.currency ?? 'USD');
 
   return `
     <div class="cum-row">

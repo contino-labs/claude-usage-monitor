@@ -1,5 +1,11 @@
 // Claude Usage Monitor - Popup Script
 
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
+
 document.getElementById('refreshBtn').addEventListener('click', () => {
   chrome.runtime.sendMessage({ type: 'GET_USAGE' }, renderResponse);
 });
@@ -79,7 +85,7 @@ function creditsRow(extra) {
   const limit = (extra.monthlyLimit / 100).toFixed(2);
   const pct = Math.round(extra.utilization ?? 0);
   const color = utilizationColor(pct);
-  const currency = extra.currency ?? 'USD';
+  const currency = escapeHtml(extra.currency ?? 'USD');
 
   return `
     <div class="row">
