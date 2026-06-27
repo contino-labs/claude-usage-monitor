@@ -165,7 +165,7 @@ ${hint ? `<p style="font-size:12px;color:var(--vscode-descriptionForeground);lin
         ? `<div class="row"><span class="label">Monthly limit</span><span class="value">$${(eu.monthlyLimit! / 100).toFixed(2)}</span></div>`
         : '<div class="row"><span class="label">Monthly limit</span><span class="value">No cap set</span></div>'}
 			${eu.utilization !== null
-        ? `<div class="row"><span class="label">Extra utilization</span><span class="value">${eu.utilization!.toFixed(1)}%</span></div>`
+        ? `<div class="bucket"><div class="bucket-header"><span class="bucket-label">Utilization</span><span class="bucket-pct" style="color:${barColor(eu.utilization!, warnT, errT)}">${eu.utilization!.toFixed(1)}%</span></div><div class="progress"><div class="fill" style="width:${Math.min(eu.utilization!, 100)}%;background:${barColor(eu.utilization!, warnT, errT)}"></div></div></div>`
         : ""}
 		</div>`
     : "";
