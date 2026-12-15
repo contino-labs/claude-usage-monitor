@@ -13,7 +13,15 @@ suite('Reset display (#17)', () => {
 	suiteSetup(async function () {
 		this.timeout(20_000);
 		data = await fetchUsageData();
-		assert.ok(data.fiveHour?.resetsAt, 'live API returned a 5h reset time');
+		// An idle account reports no 5-hour window (`five_hour: null`, no
+		// `session` limit). The assertions only need a reset time to format,
+		// so stand one in rather than fail on account state.
+		if (!data.fiveHour?.resetsAt) {
+			const resetsAt = new Date(Date.now() + (3 * 60 + 37) * 60_000).toISOString();
+			data = { ...data, fiveHour: { utilization: 0, resetsAt } };
+			console.log(`    [setup] live API has no 5h window; using a stand-in reset at ${resetsAt}`);
+		}
+		assert.ok(data.fiveHour?.resetsAt, 'a 5h reset time to format');
 	});
 
 	suiteTeardown(async () => {
