@@ -61,6 +61,9 @@ The per-model quota fields (`seven_day_sonnet` etc.) went stale upstream because
 **Credentials path resolution** (mirrors Claude Code's own logic):
 1. `$CLAUDE_CONFIG_DIR/.credentials.json`
 2. `~/.claude/.credentials.json`
+3. macOS Keychain entry `Claude Code-credentials` (newer Claude Code versions sign in here)
+
+`pickAccessToken` in `usageClient.ts` chooses between the file and the Keychain: an unexpired token wins, the later-expiring one if both are live. A file token known to be live is used without touching the Keychain. Never take the file just because it has a token: a leftover file with an expired token beside a live Keychain entry made every poll a 401.
 
 ## Commands
 
