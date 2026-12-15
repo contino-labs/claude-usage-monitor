@@ -162,6 +162,8 @@ The credentials file path follows Claude Code's own resolution logic:
 1. `$CLAUDE_CONFIG_DIR/.credentials.json` if the env var is set
 2. `~/.claude/.credentials.json` otherwise
 
+On macOS the extension also reads the Keychain entry `Claude Code-credentials`, where newer Claude Code versions keep the sign-in. When both stores hold a token, the unexpired one is used (the later-expiring one if both are), so a leftover `.credentials.json` with an expired token no longer blocks updates.
+
 ## Privacy
 
 - No data is collected or sent anywhere other than `api.anthropic.com`

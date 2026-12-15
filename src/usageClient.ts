@@ -14,7 +14,15 @@ const MAX_RETRY_AFTER_S = 6 * 60 * 60;
 interface Credentials {
 	claudeAiOauth?: {
 		accessToken?: string;
+		expiresAt?: number;
 	};
+}
+
+/** One stored sign-in, read from a credentials file or the macOS Keychain. */
+export interface StoredCredential {
+	accessToken: string;
+	/** Epoch milliseconds; undefined when the store does not record it. */
+	expiresAt?: number;
 }
 
 /**
@@ -90,7 +98,25 @@ function getClaudeConfigDir(): string {
 	return path.join(os.homedir(), '.claude');
 }
 
-function readTokenFromKeychain(): string | null {
+function toCredential(accessToken: unknown, expiresAt: unknown): StoredCredential | null {
+	if (typeof accessToken !== 'string' || !accessToken) { return null; }
+	return {
+		accessToken,
+		expiresAt: typeof expiresAt === 'number' && Number.isFinite(expiresAt) ? expiresAt : undefined,
+	};
+}
+
+function readCredentialFile(): StoredCredential | null {
+	const credPath = path.join(getClaudeConfigDir(), '.credentials.json');
+	try {
+		const creds: Credentials = JSON.parse(fs.readFileSync(credPath, 'utf-8'));
+		return toCredential(creds.claudeAiOauth?.accessToken, creds.claudeAiOauth?.expiresAt);
+	} catch {
+		return null; // file missing or unreadable
+	}
+}
+
+function readKeychainCredential(): StoredCredential | null {
 	if (process.platform !== 'darwin') { return null; }
 	try {
 		const json = execSync(
@@ -98,25 +124,52 @@ function readTokenFromKeychain(): string | null {
 			{ timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] },
 		).toString().trim();
 		const parsed = JSON.parse(json);
-		// Keychain output: { accessToken, refreshToken, expiresAt }
-		// Fallback: older format { claudeAiOauth: { accessToken } }
-		return parsed?.accessToken ?? parsed?.claudeAiOauth?.accessToken ?? null;
+		// Keychain output: { claudeAiOauth: { accessToken, refreshToken, expiresAt } }
+		// Older format: { accessToken, refreshToken, expiresAt }
+		const oauth = parsed?.claudeAiOauth ?? parsed;
+		return toCredential(oauth?.accessToken, oauth?.expiresAt);
 	} catch {
 		return null;
 	}
 }
 
-function readAccessToken(): string | null {
-	const credPath = path.join(getClaudeConfigDir(), '.credentials.json');
-	try {
-		const raw = fs.readFileSync(credPath, 'utf-8');
-		const creds: Credentials = JSON.parse(raw);
-		const token = creds.claudeAiOauth?.accessToken ?? null;
-		if (token) { return token; }
-	} catch { /* file missing or unreadable */ }
+/** A token the store says is still valid; an unknown expiry does not count. */
+function isLive(c: StoredCredential, now: number): boolean {
+	return c.expiresAt !== undefined && c.expiresAt > now;
+}
 
-	// Fallback: macOS Keychain (Claude Code stores creds here on newer versions)
-	return readTokenFromKeychain();
+/** The one that lapses later; a known expiry beats an unknown one; a tie keeps `a`. */
+function laterOf(a: StoredCredential, b: StoredCredential): StoredCredential {
+	if (a.expiresAt === undefined) { return b.expiresAt === undefined ? a : b; }
+	if (b.expiresAt === undefined) { return a; }
+	return b.expiresAt > a.expiresAt ? b : a;
+}
+
+/**
+ * Chooses the token to send from every store that had one, in the order given.
+ *
+ * Claude Code keeps its sign-in in the macOS Keychain on newer versions, and a
+ * leftover `.credentials.json` can outlive it holding an expired token. Taking
+ * the file whenever it had any token sent that dead token on every poll (HTTP
+ * 401 for days) while the Keychain held a live one. So: an unexpired token
+ * wins, and among those the one that expires last. With none unexpired, the
+ * latest-expiring one is still returned so the 401 path keeps its hints.
+ */
+export function pickAccessToken(candidates: Array<StoredCredential | null>, now: number = Date.now()): string | null {
+	const found = candidates.filter((c): c is StoredCredential => c !== null);
+	if (found.length === 0) { return null; }
+	const live = found.filter((c) => isLive(c, now));
+	const unexpired = live.length > 0 ? live : found.filter((c) => c.expiresAt === undefined);
+	const pool = unexpired.length > 0 ? unexpired : found;
+	return pool.reduce(laterOf).accessToken;
+}
+
+function readAccessToken(): string | null {
+	const now = Date.now();
+	const file = readCredentialFile();
+	// A file token known to be live is the common case; no need to shell out.
+	if (file && isLive(file, now)) { return file.accessToken; }
+	return pickAccessToken([file, readKeychainCredential()], now);
 }
 
 function httpsGet(url: string, headers: Record<string, string>): Promise<string> {
